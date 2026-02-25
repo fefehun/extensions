@@ -1,12 +1,12 @@
 <script lang="ts">
 import type { AxiosProgressEvent } from 'axios';
-import type { Payload } from '../types/extension';
+import type { Payload, UsersGranularOptions } from '../types/extension';
 import { useApi } from '@directus/extensions-sdk';
 import { defineComponent, reactive, ref, watch } from 'vue';
 import { md } from '../utils/md';
 import SupportNavigation from './components/navigation.vue';
 
-type Options = 'content' | 'users' | 'comments' | 'presets' | 'dashboards' | 'extensions' | 'flows' | 'force';
+type Options = 'content' | 'files' | 'users' | 'comments' | 'presets' | 'dashboards' | 'extensions' | 'flows' | 'force';
 
 export default defineComponent({
 	components: {
@@ -48,6 +48,10 @@ export default defineComponent({
 				value: 'content',
 			},
 			{
+				label: 'Files',
+				value: 'files',
+			},
+			{
 				label: 'Users',
 				value: 'users',
 			},
@@ -78,6 +82,7 @@ export default defineComponent({
 		const scope = reactive<Record<Options, boolean>>({
 			users: false,
 			content: false,
+			files: false,
 			comments: false,
 			presets: false,
 			dashboards: false,
@@ -85,6 +90,47 @@ export default defineComponent({
 			flows: false,
 			force: false,
 		});
+
+		// Users granular options
+		const usersGranular = reactive<UsersGranularOptions>({
+			roles: true,
+			policies: true,
+			permissions: true,
+			userAccounts: true,
+			access: true,
+		});
+
+		// Watch for users granular dependencies
+		watch(() => usersGranular.roles, (val) => {
+			if (!val) {
+				usersGranular.policies = false;
+				usersGranular.userAccounts = false;
+			}
+		});
+
+		watch(() => usersGranular.policies, (val) => {
+			if (!val) {
+				usersGranular.permissions = false;
+				usersGranular.access = false;
+			}
+		});
+
+		watch(() => usersGranular.userAccounts, (val) => {
+			if (!val) {
+				usersGranular.access = false;
+			}
+		});
+
+		// Selected flows and extensions for granular selection
+		const selectedFlows = ref<string[]>([]);
+		const selectedExtensions = ref<string[]>([]);
+		const availableFlows = ref<Array<{ id: string; name: string }>>([]);
+		const availableExtensions = ref<Array<{ name: string; bundle: string | null }>>([]);
+
+		// Show granular options panels
+		const showUsersGranular = ref(false);
+		const showFlowsSelector = ref(false);
+		const showExtensionsSelector = ref(false);
 
 		const api = useApi();
 
@@ -238,6 +284,26 @@ export default defineComponent({
 		// Initialize on mount
 		initialize();
 
+		// Fetch available flows and extensions
+		const fetchAvailableData = async () => {
+			try {
+				const [flowsResponse, extensionsResponse] = await Promise.all([
+					api.get('/flows', { params: { fields: ['id', 'name'], limit: -1 } }),
+					api.get('/extensions'),
+				]);
+				availableFlows.value = flowsResponse.data.data || [];
+				availableExtensions.value = (extensionsResponse.data.data || []).map((ext: any) => ({
+					name: ext.schema?.name || ext.id,
+					bundle: ext.bundle,
+				}));
+			}
+			catch (error) {
+				console.warn('Failed to fetch flows/extensions:', error);
+			}
+		};
+
+		fetchAvailableData();
+
 		// Update preset
 		const updatePreset = async () => {
 			if (!selectedPresetId.value || selectedPresetId.value === null) return;
@@ -318,7 +384,30 @@ export default defineComponent({
 
 			scope.force = forceSchema.value;
 
-			response.value = await api.post(`/migration/${dryRun ? 'dry-run' : 'run'}`, { baseURL, token, scope }, {
+			// Build extended scope with granular options
+			const extendedScope: Record<string, any> = { ...scope };
+
+			// Add users granular options if users is selected
+			if (scope.users) {
+				extendedScope.usersGranular = { ...usersGranular };
+			}
+
+			// Add selected flows if flows is selected and specific flows are chosen
+			if (scope.flows && selectedFlows.value.length > 0) {
+				extendedScope.selectedFlows = selectedFlows.value;
+			}
+
+			// Add selected extensions if extensions is selected and specific ones are chosen
+			if (scope.extensions && selectedExtensions.value.length > 0) {
+				extendedScope.selectedExtensions = selectedExtensions.value;
+			}
+
+			// Files defaults to true if content is selected (backward compatibility)
+			if (scope.content && !migrationOptionsSelections.value?.includes('files')) {
+				extendedScope.files = true;
+			}
+
+			response.value = await api.post(`/migration/${dryRun ? 'dry-run' : 'run'}`, { baseURL, token, scope: extendedScope }, {
 				onDownloadProgress: (progressEvent: AxiosProgressEvent) => {
 					let eventObj: XMLHttpRequest | undefined;
 
@@ -373,6 +462,15 @@ export default defineComponent({
 			confirmDelete,
 			hasChanges,
 			updatePreset,
+			// Granular options
+			usersGranular,
+			selectedFlows,
+			selectedExtensions,
+			availableFlows,
+			availableExtensions,
+			showUsersGranular,
+			showFlowsSelector,
+			showExtensionsSelector,
 		};
 	},
 });
@@ -491,6 +589,108 @@ export default defineComponent({
 									<v-icon name="tune" />
 								</template>
 							</v-select>
+
+							<!-- Granular Options Toggles -->
+							<div v-if="migrationOptionsSelections?.includes('users') || migrationOptionsSelections?.includes('flows') || migrationOptionsSelections?.includes('extensions')" class="granular-toggles">
+								<v-button
+									v-if="migrationOptionsSelections?.includes('users')"
+									v-tooltip="'Configure Users options'"
+									:secondary="!showUsersGranular"
+									:disabled="lockInterface"
+									x-small
+									@click="showUsersGranular = !showUsersGranular"
+								>
+									<v-icon name="people" small />
+									Users
+								</v-button>
+								<v-button
+									v-if="migrationOptionsSelections?.includes('flows')"
+									v-tooltip="'Select specific Flows'"
+									:secondary="!showFlowsSelector"
+									:disabled="lockInterface"
+									x-small
+									@click="showFlowsSelector = !showFlowsSelector"
+								>
+									<v-icon name="bolt" small />
+									Flows
+								</v-button>
+								<v-button
+									v-if="migrationOptionsSelections?.includes('extensions')"
+									v-tooltip="'Select specific Extensions'"
+									:secondary="!showExtensionsSelector"
+									:disabled="lockInterface"
+									x-small
+									@click="showExtensionsSelector = !showExtensionsSelector"
+								>
+									<v-icon name="extension" small />
+									Extensions
+								</v-button>
+							</div>
+						</div>
+
+						<!-- Users Granular Options Panel -->
+						<div v-if="showUsersGranular && migrationOptionsSelections?.includes('users')" class="granular-panel">
+							<div class="granular-panel-header">
+								<v-icon name="people" />
+								<span>Users Migration Options</span>
+							</div>
+							<div class="granular-checkboxes">
+								<v-checkbox
+									v-model="usersGranular.roles"
+									label="Roles"
+									:disabled="lockInterface"
+								/>
+								<v-checkbox
+									v-model="usersGranular.policies"
+									label="Policies"
+									:disabled="lockInterface || !usersGranular.roles"
+								/>
+								<v-checkbox
+									v-model="usersGranular.permissions"
+									label="Permissions"
+									:disabled="lockInterface || !usersGranular.policies"
+								/>
+								<v-checkbox
+									v-model="usersGranular.userAccounts"
+									label="User Accounts"
+									:disabled="lockInterface || !usersGranular.roles"
+								/>
+								<v-checkbox
+									v-model="usersGranular.access"
+									label="Access Rules"
+									:disabled="lockInterface || !usersGranular.userAccounts || !usersGranular.policies"
+								/>
+							</div>
+						</div>
+
+						<!-- Flows Selector Panel -->
+						<div v-if="showFlowsSelector && migrationOptionsSelections?.includes('flows')" class="granular-panel">
+							<div class="granular-panel-header">
+								<v-icon name="bolt" />
+								<span>Select Flows</span>
+							</div>
+							<v-select
+								v-model="selectedFlows"
+								:items="availableFlows.map(f => ({ text: f.name, value: f.id }))"
+								:disabled="lockInterface"
+								multiple
+								placeholder="All flows (or select specific)"
+							/>
+						</div>
+
+						<!-- Extensions Selector Panel -->
+						<div v-if="showExtensionsSelector && migrationOptionsSelections?.includes('extensions')" class="granular-panel">
+							<div class="granular-panel-header">
+								<v-icon name="extension" />
+								<span>Select Extensions</span>
+							</div>
+							<v-select
+								v-model="selectedExtensions"
+								:items="availableExtensions.map(e => ({ text: e.name, value: e.name }))"
+								:disabled="lockInterface"
+								multiple
+								placeholder="All extensions (or select specific)"
+							/>
 						</div>
 						<v-checkbox
 							v-model="dryRun"
@@ -863,5 +1063,51 @@ h3.skipped .icon i::after {
 .migration-preset-selector.has-changes .preset-row {
 	border-color: var(--theme--primary);
 	box-shadow: 0 0 0 1px var(--theme--primary-background);
+}
+
+/* Granular options styles */
+.granular-toggles {
+	display: flex;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+.granular-toggles .v-button {
+	font-size: 12px;
+}
+
+.granular-panel {
+	margin-top: 12px;
+	padding: 12px;
+	background-color: var(--theme--background-normal);
+	border-radius: var(--theme--border-radius);
+	border: 1px solid var(--theme--border-color-subdued);
+}
+
+.granular-panel-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 12px;
+	font-weight: 600;
+	color: var(--theme--foreground-subdued);
+}
+
+.granular-panel-header .v-icon {
+	--v-icon-color: var(--theme--foreground-subdued);
+}
+
+.granular-checkboxes {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+}
+
+.granular-checkboxes .v-checkbox {
+	margin: 0;
+}
+
+.granular-panel .v-select {
+	width: 100%;
 }
 </style>

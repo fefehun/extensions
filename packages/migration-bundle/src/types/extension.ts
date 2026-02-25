@@ -171,14 +171,28 @@ export interface Translation {
 	value: string;
 }
 
+export interface UsersGranularOptions {
+	roles: boolean;
+	policies: boolean;
+	permissions: boolean;
+	userAccounts: boolean;
+	access: boolean;
+}
+
 export interface Scope {
 	users: boolean;
+	usersGranular?: UsersGranularOptions;
 	content: boolean;
+	files: boolean;
+	folders: boolean;
+	selectedFolders?: string[];
 	comments: boolean;
 	presets: boolean;
 	dashboards: boolean;
 	extensions: boolean;
+	selectedExtensions?: string[];
 	flows: boolean;
+	selectedFlows?: string[];
 	force: boolean;
 }
 

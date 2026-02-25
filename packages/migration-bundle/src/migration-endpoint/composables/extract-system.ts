@@ -54,55 +54,72 @@ async function extractSystemData({ res, services, accountability, schema, scope,
 	const shareService = new SharesService({ accountability, schema });
 
 	try {
-		res.write(scope.users ? '* Fetching roles' : '* Skipping roles\r\n\r\n');
-		const roles: RoleRaw[] = scope.users ? await roleService.readByQuery({ fields: directusRoleFields, limit: -1 }) : [];
+		// Get users granular options with defaults
+		const usersGranular = scope.usersGranular || {
+			roles: true,
+			policies: true,
+			permissions: true,
+			userAccounts: true,
+			access: true,
+		};
 
-		if (scope.users) {
+		const shouldFetchRoles = scope.users && usersGranular.roles;
+		const shouldFetchPolicies = scope.users && usersGranular.policies;
+		const shouldFetchPermissions = scope.users && usersGranular.permissions;
+		const shouldFetchUsers = scope.users && usersGranular.userAccounts;
+		const shouldFetchAccess = scope.users && usersGranular.access;
+
+		res.write(shouldFetchRoles ? '* Fetching roles' : '* Skipping roles\r\n\r\n');
+		const roles: RoleRaw[] = shouldFetchRoles ? await roleService.readByQuery({ fields: directusRoleFields, limit: -1 }) : [];
+
+		if (shouldFetchRoles) {
 			res.write(' ...');
 			await saveToFile(roles, 'roles', fileService, folder, storage);
 			res.write('done\r\n\r\n');
 		}
 
-		res.write(scope.users ? '* Fetching policies' : '* Skipping policies\r\n\r\n');
-		const policies: PolicyRaw[] = scope.users ? await policyService.readByQuery({ fields: directusPolicyFields, limit: -1 }) : [];
+		res.write(shouldFetchPolicies ? '* Fetching policies' : '* Skipping policies\r\n\r\n');
+		const policies: PolicyRaw[] = shouldFetchPolicies ? await policyService.readByQuery({ fields: directusPolicyFields, limit: -1 }) : [];
 
-		if (scope.users) {
+		if (shouldFetchPolicies) {
 			res.write(' ...');
 			await saveToFile(policies, 'policies', fileService, folder, storage);
 			res.write('done\r\n\r\n');
 		}
 
-		res.write(scope.users ? '* Fetching permissions' : '* Skipping permissions\r\n\r\n');
-		const permissions: Permission[] = scope.users ? await permissionService.readByQuery({ limit: -1 }) : [];
+		res.write(shouldFetchPermissions ? '* Fetching permissions' : '* Skipping permissions\r\n\r\n');
+		const permissions: Permission[] = shouldFetchPermissions ? await permissionService.readByQuery({ limit: -1 }) : [];
 
-		if (scope.users) {
+		if (shouldFetchPermissions) {
 			res.write(' ...');
 			await saveToFile(permissions, 'permissions', fileService, folder, storage);
 			res.write('done\r\n\r\n');
 		}
 
-		res.write(scope.users ? '* Fetching users' : '* Skipping users\r\n\r\n');
-		const users: UserRaw[] = scope.users ? await userService.readByQuery({ fields: directusUserFields, limit: -1 }) : [];
+		res.write(shouldFetchUsers ? '* Fetching users' : '* Skipping users\r\n\r\n');
+		const users: UserRaw[] = shouldFetchUsers ? await userService.readByQuery({ fields: directusUserFields, limit: -1 }) : [];
 
-		if (scope.users) {
+		if (shouldFetchUsers) {
 			res.write(' ...');
 			await saveToFile(users, 'users', fileService, folder, storage);
 			res.write('done\r\n\r\n');
 		}
 
-		res.write(scope.users ? '* Fetching access' : '* Skipping access\r\n\r\n');
-		const access: Access[] = scope.users ? await accessService.readByQuery({ limit: -1 }) : [];
+		res.write(shouldFetchAccess ? '* Fetching access' : '* Skipping access\r\n\r\n');
+		const access: Access[] = shouldFetchAccess ? await accessService.readByQuery({ limit: -1 }) : [];
 
-		if (scope.users) {
+		if (shouldFetchAccess) {
 			res.write(' ...');
 			await saveToFile(access, 'access', fileService, folder, storage);
 			res.write('done\r\n\r\n');
 		}
 
-		res.write(scope.content ? '* Fetching folders' : '* Skipping folders\r\n\r\n');
-		const folders: Folder[] = scope.content ? await folderService.readByQuery({ fields: directusFolderFields, filter: { id: { _neq: folder } }, limit: -1 }) : [];
+		// Folders: fetch if files or content is selected (backward compatibility)
+		const shouldFetchFolders = scope.files === true || (scope.content && scope.files !== false);
+		res.write(shouldFetchFolders ? '* Fetching folders' : '* Skipping folders\r\n\r\n');
+		const folders: Folder[] = shouldFetchFolders ? await folderService.readByQuery({ fields: directusFolderFields, filter: { id: { _neq: folder } }, limit: -1 }) : [];
 
-		if (scope.content) {
+		if (shouldFetchFolders) {
 			res.write(' ...');
 			await saveToFile(folders, 'folders', fileService, folder, storage);
 			res.write('done\r\n\r\n');
@@ -127,7 +144,13 @@ async function extractSystemData({ res, services, accountability, schema, scope,
 		}
 
 		res.write(scope.flows ? '* Fetching flows' : '* Skipping flows\r\n\r\n');
-		const flows: ModifiedFlowRaw[] = scope.flows ? await flowService.readByQuery({ fields: directusFlowFields, limit: -1 }) : [];
+		let flows: ModifiedFlowRaw[] = scope.flows ? await flowService.readByQuery({ fields: directusFlowFields, limit: -1 }) : [];
+
+		// Filter flows by selectedFlows if specified
+		if (scope.flows && scope.selectedFlows && scope.selectedFlows.length > 0) {
+			flows = flows.filter(f => scope.selectedFlows!.includes(f.id));
+			res.write(`  (filtered to ${flows.length} selected flows)\r\n`);
+		}
 
 		if (scope.flows) {
 			res.write(' ...');
@@ -136,7 +159,13 @@ async function extractSystemData({ res, services, accountability, schema, scope,
 		}
 
 		res.write(scope.flows ? '* Fetching operations' : '* Skipping operations\r\n\r\n');
-		const operations: OperationRaw[] = scope.flows ? await operationService.readByQuery({ fields: directusOperationFields, limit: -1 }) : [];
+		let operations: OperationRaw[] = scope.flows ? await operationService.readByQuery({ fields: directusOperationFields, limit: -1 }) : [];
+
+		// Filter operations to only include those belonging to selected flows
+		if (scope.flows && flows.length > 0) {
+			const includedFlowIds = new Set(flows.map(f => f.id));
+			operations = operations.filter(op => includedFlowIds.has(op.flow));
+		}
 
 		if (scope.flows) {
 			res.write(' ...');
@@ -166,7 +195,16 @@ async function extractSystemData({ res, services, accountability, schema, scope,
 		}
 
 		res.write(scope.extensions ? '* Fetching extensions' : '* Skipping extensions\r\n\r\n');
-		const extensions: Extension[] = scope.extensions ? await extensionService.readAll() : [];
+		let extensions: Extension[] = scope.extensions ? await extensionService.readAll() : [];
+
+		// Filter extensions by selectedExtensions if specified
+		if (scope.extensions && scope.selectedExtensions && scope.selectedExtensions.length > 0) {
+			extensions = extensions.filter(e =>
+				scope.selectedExtensions!.includes(e.schema?.name || e.id) ||
+				(e.bundle && scope.selectedExtensions!.includes(e.bundle)),
+			);
+			res.write(`  (filtered to ${extensions.length} selected extensions)\r\n`);
+		}
 
 		if (scope.extensions) {
 			res.write(' ...');

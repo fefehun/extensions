@@ -56,11 +56,16 @@ async function extractContent({
 		await saveToFile(singletons, 'items_singleton', fileService, folder, storage);
 		res.write('done\r\n\r\n');
 
-		res.write('* Fetching files');
-		const files: File[] = scope.content ? await fileService.readByQuery({ fields: directusFileFields, filter: { _or: [{ folder: { _neq: folder } }, { folder: { _null: true } }] }, limit: -1 }) : [];
-		res.write(' ...');
-		await saveToFile(files, 'files', fileService, folder, storage);
-		res.write('done\r\n\r\n');
+		// Files: fetch if files is selected, or content is selected (backward compatibility)
+		const shouldFetchFiles = scope.files === true || (scope.content && scope.files !== false);
+		res.write(shouldFetchFiles ? '* Fetching files' : '* Skipping files\r\n\r\n');
+		const files: File[] = shouldFetchFiles ? await fileService.readByQuery({ fields: directusFileFields, filter: { _or: [{ folder: { _neq: folder } }, { folder: { _null: true } }] }, limit: -1 }) : [];
+
+		if (shouldFetchFiles) {
+			res.write(' ...');
+			await saveToFile(files, 'files', fileService, folder, storage);
+			res.write('done\r\n\r\n');
+		}
 
 		return {
 			collections,
